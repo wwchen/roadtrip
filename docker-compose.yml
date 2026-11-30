@@ -17,7 +17,7 @@ services:
   # without an extension install step.
   postgres:
     profiles: [pois]
-    image: postgis/postgis:18-3.6
+    image: postgis/postgis:18-3.7
     platform: linux/amd64
     # The image may run its entrypoint as `postgres`. Starting the entrypoint
     # as root lets it fix ownership on a freshly-created bind mount before it
@@ -186,7 +186,7 @@ services:
 
   grafana:
     profiles: [pois]
-    image: grafana/grafana:13.3.1
+    image: grafana/grafana:13.3.2
     restart: unless-stopped
     logging: *log-rotation
     hostname: grafana
@@ -306,7 +306,7 @@ services:
     # Public hostname routing is managed in Cloudflare Zero Trust; this
     # container only needs the tunnel token.
     profiles: [tunnel]
-    image: cloudflare/cloudflared:2026.11.1
+    image: cloudflare/cloudflared:2026.11.2
     restart: unless-stopped
     logging: *log-rotation
     # TUNNEL_TOKEN_FILE, not --token: a flag would put the token in the
