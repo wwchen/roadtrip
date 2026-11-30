@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Capture ReserveAmerica campsite-calendar rosters per park.
 
-For each park in a tenant, load campsiteCalendar.do, sort the site list by
-site number with campsiteSort.do (the default order shifts between pages),
-then page startIdx by SITE_PAGE_SIZE up to the total the page lists, writing
-one envelope per page. The site roster — siteId + label — is embedded in these pages;
+For each park in a tenant, open a fresh session (search state left by the
+previous park can hide every site), load campsiteCalendar.do, sort the site
+list by site number with campsiteSort.do (the default order shifts between
+pages), then page startIdx by SITE_PAGE_SIZE up to the total the page lists,
+writing one envelope per page. The site roster — siteId + label — is embedded in these pages;
 ReserveAmericaSitesEtl parses it. We reuse fetch_reserveamerica's WAF session
 (welcome.do primes the JSESSIONID cookie) and directory walk to enumerate
 parkIds.
@@ -119,14 +120,31 @@ def offset_honored(text: str, start_idx: int) -> bool:
     return page_number(RESULT_FROM_RX, text) == start_idx + 1
 
 
+def open_session(tenant: Tenant, welcome_url: str):
+    opener = make_session(tenant.host)
+    _request(opener, welcome_url, referer=f"https://{tenant.host}/", timeout=WELCOME_TIMEOUT_S)
+    return opener
+
+
 def open_park(tenant: Tenant, opener, welcome_url: str, park_id: str, arvdate: str, label: str):
     first = calendar_url(tenant.host, tenant.contract, park_id, arvdate, 0)
-    _status, _req_h, _resp_h, text = fetch_page(opener, first, welcome_url, label)
-    if not site_ids(text):
-        return None
+    response = fetch_page(opener, first, welcome_url, label)
+    if not site_ids(response[-1]):
+        return first, *response
     time.sleep(DELAY_S)
     url = sort_url(tenant.host, tenant.contract, park_id)
     return url, *fetch_page(opener, url, welcome_url, label)
+
+
+def check_page(text: str, start_idx: int) -> int:
+    total = page_number(RESULT_TOTAL_RX, text)
+    if total is None:
+        raise PagingError(f"page startIdx={start_idx} has no resulttotal_top")
+    if total and not site_ids(text):
+        raise PagingError(f"page startIdx={start_idx} lists {total} sites but holds no site rows")
+    if total and not offset_honored(text, start_idx):
+        raise PagingError(f"asked for startIdx={start_idx}, page starts at result {page_number(RESULT_FROM_RX, text)}")
+    return total
 
 
 def fetch_park(tenant: Tenant, opener, welcome_url: str, source_obj, ts: str, park_id: str, arvdate: str) -> tuple[int, int]:
@@ -146,19 +164,16 @@ def fetch_park(tenant: Tenant, opener, welcome_url: str, source_obj, ts: str, pa
         else:
             label = f"[{tenant.contract}] park {park_id}@{start_idx}"
             if start_idx == 0:
-                opened = open_park(tenant, opener, welcome_url, park_id, arvdate, label)
-                if opened is None:
+                url, status, req_h, resp_h, text = open_park(tenant, opener, welcome_url, park_id, arvdate, label)
+                if check_page(text, start_idx) == 0:
                     return fetched, reused
-                url, status, req_h, resp_h, text = opened
             else:
                 url = calendar_url(tenant.host, tenant.contract, park_id, arvdate, start_idx)
                 status, req_h, resp_h, text = fetch_page(opener, url, welcome_url, label)
                 if not offset_honored(text, start_idx):
-                    if open_park(tenant, opener, welcome_url, park_id, arvdate, label) is None:
-                        raise PagingError(f"park listed no sites when reloaded for startIdx={start_idx}")
+                    check_page(open_park(tenant, opener, welcome_url, park_id, arvdate, label)[-1], 0)
                     status, req_h, resp_h, text = fetch_page(opener, url, welcome_url, label)
-            if not offset_honored(text, start_idx):
-                raise PagingError(f"asked for startIdx={start_idx}, page starts at result {page_number(RESULT_FROM_RX, text)}")
+                check_page(text, start_idx)
             write_envelope(
                 source_obj=source_obj,
                 fetcher=FETCHER,
@@ -174,9 +189,7 @@ def fetch_park(tenant: Tenant, opener, welcome_url: str, source_obj, ts: str, pa
             )
             fetched += 1
             time.sleep(DELAY_S)
-        total = page_number(RESULT_TOTAL_RX, text)
-        if total is None:
-            raise PagingError(f"page startIdx={start_idx} has no resulttotal_top")
+        total = check_page(text, start_idx)
         sites |= site_ids(text)
         start_idx += SITE_PAGE_SIZE
     if len(sites) != total:
@@ -188,10 +201,7 @@ def fetch_tenant(tenant: Tenant, ts: str) -> int:
     slug = f"reserveamerica-campsites-{tenant.contract.lower()}"
     source_obj = load_source(slug)
     welcome_url = f"https://{tenant.host}/welcome.do"
-    opener = make_session(tenant.host)
-    _request(opener, welcome_url, referer=f"https://{tenant.host}/", timeout=WELCOME_TIMEOUT_S)
-
-    park_ids = enumerate_park_ids(tenant, opener, welcome_url)
+    park_ids = enumerate_park_ids(tenant, open_session(tenant, welcome_url), welcome_url)
     err(f"  [{tenant.contract}] {len(park_ids)} parks")
     # A near-term arrival date makes the calendar list the full site roster.
     arvdate = (dt.date.today() + dt.timedelta(days=14)).strftime("%m/%d/%Y")
@@ -200,6 +210,7 @@ def fetch_tenant(tenant: Tenant, ts: str) -> int:
     fetched = reused = 0
     for i, park_id in enumerate(park_ids, start=1):
         try:
+            opener = open_session(tenant, welcome_url)
             park_fetched, park_reused = fetch_park(tenant, opener, welcome_url, source_obj, ts, park_id, arvdate)
             fetched += park_fetched
             reused += park_reused
