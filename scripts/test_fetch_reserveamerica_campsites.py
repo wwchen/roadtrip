@@ -22,15 +22,25 @@ def sites(park: str, count: int) -> list[str]:
     return [f"{park}{n:04d}" for n in range(count)]
 
 
-def page_html(start_idx: int, total: int, site_ids: list[str]) -> str:
-    links = "".join(
-        f"<div class='siteListLabel'><a href='/camping/x/r/campsiteDetails.do?contractCode=NY&amp;siteId={s}&amp;parkId=1'>"
-        f"<div class='siteListLabel'></div></a></div>"
+EXCEPTION_SITE = "999999"
+
+
+def exception_popup(site_id: str) -> str:
+    return (
+        f"<div class='siteExceptions'><a href='/campsiteDetails.do?contractCode=NY&amp;siteId={site_id}&amp;parkId=1'>"
+        f"Pavilions, Loop A Shelter</a></div>"
+    )
+
+
+def page_html(start_idx: int, total: int, site_ids: list[str], popup: str = "") -> str:
+    rows = "".join(
+        f"<div class='siteListLabel'><a href='/camping/x/r/campsiteDetails.do?siteId={s}&amp;contractCode=NY&amp;parkId=1'>"
+        f"{s}</a></div><div class='td status a'>a</div>"
         for s in site_ids
     )
     return (
-        f"<span id='resultfrom_top'>{start_idx + 1}</span>-<span id='resultto_top'>{start_idx + len(site_ids)}</span>"
-        f"&nbsp;of&nbsp;<span id='resulttotal_top'>{total}</span>{links}"
+        f"{popup}<span id='resultfrom_top'>{start_idx + 1}</span>-<span id='resultto_top'>{start_idx + len(site_ids)}</span>"
+        f"&nbsp;of&nbsp;<span id='resulttotal_top'>{total}</span>{rows}{popup}"
     )
 
 
@@ -48,7 +58,7 @@ class FakeVendor:
         self.sorted_park: str | None = None
         self.calls: list[tuple[str, int | str]] = []
         self.failures: dict[tuple[str, int], list[Exception]] = {}
-        self.overrides: dict[tuple[str, int], str] = {}
+        self.overrides: dict[tuple[str, int | str], str] = {}
 
     def order(self, park: str) -> list[str]:
         roster = self.rosters[park]
@@ -65,7 +75,8 @@ class FakeVendor:
             if self.current_park == park:
                 self.sorted_park = park
             roster = self.order(park)
-            return 200, {}, {"content-type": "text/html"}, page_html(0, len(roster), roster[:PAGE])
+            html = self.overrides.get((park, frc.SORT_COLUMN)) or page_html(0, len(roster), roster[:PAGE])
+            return 200, {}, {"content-type": "text/html"}, html
         if "campsiteCalendar.do" not in url:
             return 200, {}, {"content-type": "text/html"}, ""
         park, start_idx = query["parkId"][0], int(query["startIdx"][0])
@@ -109,7 +120,7 @@ class FetchTenantTest(unittest.TestCase):
     def captured_sites(self, park: str) -> set[str]:
         found: set[str] = set()
         for page in self.capture_dir.glob(f"campsite-{park}-*.json"):
-            found |= set(frc.SITE_ID_RX.findall(json.loads(page.read_text())["payload"]))
+            found |= frc.site_ids(json.loads(page.read_text())["payload"])
         return found
 
     def pages(self) -> list[str]:
@@ -174,6 +185,12 @@ class FetchTenantTest(unittest.TestCase):
         self.vendor.overrides[("2", PAGE)] = page_html(0, SMALL_PARK, roster[:PAGE])
         self.assertEqual(frc.fetch_tenant(NY, TS), frc.EXIT_INCOMPLETE)
         self.assertNotIn(f"campsite-2-{PAGE}", self.pages())
+
+    def test_a_site_linked_only_from_a_booking_window_popup_is_not_counted_as_a_row(self):
+        roster = self.vendor.rosters["2"]
+        self.vendor.overrides[("2", frc.SORT_COLUMN)] = page_html(0, SMALL_PARK, roster[:PAGE], exception_popup(EXCEPTION_SITE))
+        self.assertEqual(frc.fetch_tenant(NY, TS), 0)
+        self.assertEqual(self.captured_sites("2"), set(roster))
 
     def test_pages_that_miss_sites_mark_the_park_incomplete(self):
         roster = self.vendor.rosters["2"]

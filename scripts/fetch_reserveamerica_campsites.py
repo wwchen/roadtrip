@@ -47,7 +47,8 @@ SITE_PAGE_SIZE = 25
 MAX_SITE_PAGES = 40  # ~1000 sites/park ceiling
 RESULT_FROM_RX = re.compile(r"id='resultfrom_top'>(\d+)<")
 RESULT_TOTAL_RX = re.compile(r"id='resulttotal_top'>(\d+)<")
-SITE_ID_RX = re.compile(r"campsiteDetails\.do\?contractCode=[A-Z]+&amp;siteId=(\d+)")
+SITE_ROW_RX = re.compile(r"<div class='siteListLabel'>")
+SITE_ID_RX = re.compile(r"siteId=(\d+)")
 WELCOME_TIMEOUT_S = 30
 DIRECTORY_TIMEOUT_S = 60
 PAGE_TIMEOUT_S = 120
@@ -108,6 +109,12 @@ def page_number(rx: re.Pattern, text: str) -> int | None:
     return int(match.group(1)) if match else None
 
 
+def site_ids(text: str) -> set[str]:
+    starts = [m.start() for m in SITE_ROW_RX.finditer(text)]
+    ends = starts[1:] + [len(text)]
+    return {m.group(1) for start, end in zip(starts, ends) if (m := SITE_ID_RX.search(text, start, end))}
+
+
 def offset_honored(text: str, start_idx: int) -> bool:
     return page_number(RESULT_FROM_RX, text) == start_idx + 1
 
@@ -115,7 +122,7 @@ def offset_honored(text: str, start_idx: int) -> bool:
 def open_park(tenant: Tenant, opener, welcome_url: str, park_id: str, arvdate: str, label: str):
     first = calendar_url(tenant.host, tenant.contract, park_id, arvdate, 0)
     _status, _req_h, _resp_h, text = fetch_page(opener, first, welcome_url, label)
-    if not SITE_ID_RX.search(text):
+    if not site_ids(text):
         return None
     time.sleep(DELAY_S)
     url = sort_url(tenant.host, tenant.contract, park_id)
@@ -170,7 +177,7 @@ def fetch_park(tenant: Tenant, opener, welcome_url: str, source_obj, ts: str, pa
         total = page_number(RESULT_TOTAL_RX, text)
         if total is None:
             raise PagingError(f"page startIdx={start_idx} has no resulttotal_top")
-        sites |= set(SITE_ID_RX.findall(text))
+        sites |= site_ids(text)
         start_idx += SITE_PAGE_SIZE
     if len(sites) != total:
         raise PagingError(f"pages hold {len(sites)} distinct sites, the park lists {total}")
