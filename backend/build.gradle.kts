@@ -21,7 +21,7 @@ buildscript {
         classpath("org.testcontainers:postgresql:1.21.4")
         classpath("org.flywaydb:flyway-core:13.13.0")
         classpath("org.flywaydb:flyway-database-postgresql:13.13.0")
-        classpath("org.postgresql:postgresql:42.7.14")
+        classpath("org.postgresql:postgresql:42.7.15")
     }
 }
 
@@ -29,7 +29,7 @@ plugins {
     application
     kotlin("jvm")
     kotlin("plugin.serialization")
-    id("io.ktor.plugin") version "3.6.1"
+    id("io.ktor.plugin") version "3.6.2"
     id("org.flywaydb.flyway") version "13.13.0"
     id("nu.studer.jooq") version "10.2.1"
     id("org.jlleitschuh.gradle.ktlint") version "14.2.0"
@@ -129,18 +129,18 @@ repositories {
     mavenCentral()
 }
 
-val ktorVersion = "3.6.1"
+val ktorVersion = "3.6.2"
 val jooqVersion = "3.21.10"
-val postgresVersion = "42.7.14"
+val postgresVersion = "42.7.15"
 val flywayVersion = "13.13.0"
 val testcontainersVersion = "1.21.4"
 val bucket4jVersion = "8.10.1"
 val timeshapeVersion = "2026b.29"
-val resendVersion = "4.31.0"
-val nimbusJoseVersion = "10.10"
+val resendVersion = "4.32.0"
+val nimbusJoseVersion = "10.11"
 val junitVersion = "6.1.3"
 val koinVersion = "4.2.2"
-val playwrightVersion = "1.65.1"
+val playwrightVersion = "1.65.2"
 val backendImageName = "roadtrip/backend"
 val backendPort = 8765
 

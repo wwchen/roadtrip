@@ -10,7 +10,7 @@ val detektVersion = "2.0.0-alpha.6"
 
 dependencies {
     compileOnly("dev.detekt:detekt-api:$detektVersion")
-    compileOnly("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.4.21")
+    compileOnly("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.5.0")
 
     testImplementation(kotlin("test"))
 }
